@@ -6,7 +6,9 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -26,7 +28,11 @@ DATA_DIR = "/tmp/scanserver_data"
 SESSION_TTL_SEC = 6 * 3600
 MAX_SESSIONS = 20
 MAX_PAGES_PER_SESSION = 50
-SCAN_TIMEOUT_SEC = 90
+SCAN_TIMEOUT_SEC = 180
+DEVICE_CACHE_TTL_SEC = 15.0
+PRUNE_INTERVAL_SEC = 600.0
+IPP_USB_HOST = "127.0.0.1"
+IPP_USB_PORT = 60000
 
 VALID_ID_RE = re.compile(r"^[a-f0-9]{8,64}$")
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -46,6 +52,29 @@ SCAN_LOCK = threading.Lock()
 META_LOCK = threading.Lock()
 DEVICE_LOCK = threading.Lock()
 _cached_device: Optional[str] = None
+_cached_device_ts: float = 0.0
+_last_prune_ts: float = 0.0
+
+
+def ipp_usb_loopback_alive() -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(0.25)
+    try:
+        sock.connect((IPP_USB_HOST, IPP_USB_PORT))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def maybe_prune_old_sessions(exclude_sid: Optional[str] = None, force: bool = False) -> None:
+    global _last_prune_ts
+    now = time.monotonic()
+    if not force and (now - _last_prune_ts) < PRUNE_INTERVAL_SEC:
+        return
+    _last_prune_ts = now
+    prune_old_sessions(exclude_sid=exclude_sid)
 
 
 def ensure_dirs() -> None:
@@ -69,9 +98,23 @@ def get_tmp_free_mb() -> int:
 
 
 def discover_device(force_refresh: bool = False) -> Optional[str]:
-    global _cached_device
-    with DEVICE_LOCK:
-        if _cached_device and not force_refresh:
+    global _cached_device, _cached_device_ts
+    acquired = DEVICE_LOCK.acquire(blocking=force_refresh)
+    if not acquired:
+        return _cached_device
+    try:
+        now = time.monotonic()
+        usb_alive = ipp_usb_loopback_alive()
+        if _cached_device and _cached_device.startswith("airscan:") and not usb_alive:
+            _cached_device = None
+            _cached_device_ts = now
+            if not force_refresh:
+                return None
+        if not force_refresh and not usb_alive and not _cached_device:
+            _cached_device_ts = now
+            return None
+        cache_fresh = (now - _cached_device_ts) < DEVICE_CACHE_TTL_SEC
+        if not force_refresh and cache_fresh and _cached_device:
             return _cached_device
         try:
             proc = subprocess.run(
@@ -94,9 +137,15 @@ def discover_device(force_refresh: bool = False) -> Optional[str]:
                     airscan_dev = dev
                     break
             _cached_device = airscan_dev or first_dev
+            _cached_device_ts = time.monotonic()
             return _cached_device
         except Exception:
+            if force_refresh or not cache_fresh:
+                _cached_device = None
+                _cached_device_ts = time.monotonic()
             return _cached_device
+    finally:
+        DEVICE_LOCK.release()
 
 
 def session_dir(sid: str) -> str:
@@ -252,7 +301,7 @@ def acquire_and_scan_png(
         with Image.open(tmp_raw) as im:
             im.load()
             if mode == "BW":
-                bw = im.convert("L").point(lambda p: 255 if p > 180 else 0, mode="1").convert("L")
+                bw = im.convert("L").point(lambda p: 255 if p > 180 else 0, mode="1")
                 bw.save(dest_png, format="PNG", optimize=True)
                 return bw.size
             os.replace(tmp_raw, dest_png)
@@ -316,14 +365,23 @@ def encode_pages_payload(
     if fmt == "pdf":
         imgs: List[Image.Image] = []
         try:
-            for _, path in page_paths:
+            dpi_val = float(page_paths[0][0].get("dpi", 200))
+            for meta, path in page_paths:
                 im = Image.open(path)
                 im.load()
-                if im.mode != "RGB":
+                page_dpi = float(meta.get("dpi", dpi_val))
+                if page_dpi > 0 and abs(page_dpi - dpi_val) > 0.5:
+                    scale = dpi_val / page_dpi
+                    new_w = max(1, int(round(im.width * scale)))
+                    new_h = max(1, int(round(im.height * scale)))
+                    im = im.resize((new_w, new_h), Image.LANCZOS)
+                # Pillow 7.0.0 encodes mode "1" as uncompressed PDF; "L" stays compact & low-RAM
+                if im.mode == "1":
+                    im = im.convert("L")
+                elif im.mode not in ("RGB", "L"):
                     im = im.convert("RGB")
                 imgs.append(im)
             buf = io.BytesIO()
-            dpi_val = float(page_paths[0][0].get("dpi", 200))
             imgs[0].save(
                 buf,
                 format="PDF",
@@ -342,13 +400,19 @@ def encode_pages_payload(
     if fmt == "tiff":
         imgs = []
         try:
-            for _, path in page_paths:
+            dpi_val = float(page_paths[0][0].get("dpi", 200))
+            for meta, path in page_paths:
                 im = Image.open(path)
                 im.load()
-                if im.mode not in ("RGB", "L"):
+                page_dpi = float(meta.get("dpi", dpi_val))
+                if page_dpi > 0 and abs(page_dpi - dpi_val) > 0.5:
+                    scale = dpi_val / page_dpi
+                    new_w = max(1, int(round(im.width * scale)))
+                    new_h = max(1, int(round(im.height * scale)))
+                    im = im.resize((new_w, new_h), Image.LANCZOS)
+                if im.mode not in ("RGB", "L", "1"):
                     im = im.convert("RGB")
                 imgs.append(im)
-            dpi_val = float(page_paths[0][0].get("dpi", 200))
             for comp in ("tiff_adobe_deflate", "tiff_lzw", None):
                 buf = io.BytesIO()
                 try:
@@ -412,22 +476,53 @@ def encode_pages_payload(
 def build_export_payload(
     sid: str, fmt: str, quality: int, base_name: str, single_pid: Optional[str] = None, autoclear: bool = False
 ) -> Tuple[bytes, str, str]:
-    with META_LOCK:
-        pages = load_meta(sid)
-        if single_pid:
-            pages = [p for p in pages if p["id"] == single_pid]
-        if not pages:
-            raise LookupError("Belum ada halaman untuk diekspor.")
-        page_paths = [(p, page_png_path(sid, p["id"])) for p in pages]
-        for _, path in page_paths:
-            if not os.path.exists(path):
-                raise LookupError("File halaman tidak ditemukan.")
-        result = encode_pages_payload(page_paths, fmt, quality, base_name)
+    ensure_dirs()
+    stage_dir = tempfile.mkdtemp(prefix="_export_", dir=DATA_DIR)
+    staged_paths: List[Tuple[Dict[str, Any], str]] = []
+    exported_ids: List[str] = []
+    try:
+        with META_LOCK:
+            pages = load_meta(sid)
+            if single_pid:
+                pages = [p for p in pages if p["id"] == single_pid]
+            if not pages:
+                raise LookupError("Belum ada halaman untuk diekspor.")
+            for idx, p in enumerate(pages):
+                src = page_png_path(sid, p["id"])
+                if not os.path.exists(src):
+                    raise LookupError("File halaman tidak ditemukan.")
+                dst = os.path.join(stage_dir, f"p_{idx:03d}.png")
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    shutil.copy2(src, dst)
+                staged_paths.append((dict(p), dst))
+                exported_ids.append(p["id"])
+
+        # Release META_LOCK while encoding so other session requests are not blocked
+        result = encode_pages_payload(staged_paths, fmt, quality, base_name)
+
         if autoclear and not single_pid:
-            sdir = session_dir(sid)
-            if os.path.isdir(sdir):
-                shutil.rmtree(sdir, ignore_errors=True)
+            exported_set = set(exported_ids)
+            with META_LOCK:
+                cur_pages = load_meta(sid)
+                remaining = [p for p in cur_pages if p["id"] not in exported_set]
+                for pid in exported_ids:
+                    for fn in (page_png_path(sid, pid), page_thumb_path(sid, pid)):
+                        if os.path.exists(fn):
+                            try:
+                                os.remove(fn)
+                            except OSError:
+                                pass
+                if not remaining:
+                    sdir = session_dir(sid)
+                    if os.path.isdir(sdir):
+                        shutil.rmtree(sdir, ignore_errors=True)
+                else:
+                    save_meta(sid, remaining)
         return result
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def run_quick_scan(params: Dict[str, Any]) -> Tuple[bytes, str, str]:
@@ -437,6 +532,8 @@ def run_quick_scan(params: Dict[str, Any]) -> Tuple[bytes, str, str]:
     base_name = sanitize_filename(str(params.get("filename", "scan")), default="scan")
 
     ensure_dirs()
+    with META_LOCK:
+        maybe_prune_old_sessions(force=True)
     quick_png = os.path.join(DATA_DIR, f"_quick_{uuid.uuid4().hex[:16]}.png")
     try:
         acquire_and_scan_png(dpi, mode, paper, brightness, contrast, quick_png)
@@ -452,15 +549,21 @@ def run_quick_scan(params: Dict[str, Any]) -> Tuple[bytes, str, str]:
 class ScanRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self) -> None:
+        self.request.settimeout(30.0)
+        super().setup()
+
     def log_message(self, format: str, *args: Any) -> None:
         pass
 
     def send_json(self, status: int, payload: Any) -> None:
         raw = json.dumps(payload).encode("utf-8")
+        self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -472,10 +575,12 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
         filename: Optional[str] = None,
         cache_control: str = "no-store",
     ) -> None:
+        self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache_control)
+        self.send_header("Connection", "close")
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("X-Download-Filename", filename)
@@ -508,6 +613,8 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/status":
+                with META_LOCK:
+                    maybe_prune_old_sessions(force=False)
                 refresh = qs.get("refresh", ["0"])[0] == "1"
                 dev = discover_device(force_refresh=refresh)
                 self.send_json(
@@ -567,6 +674,7 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 if single_pid is not None and not VALID_ID_RE.match(single_pid):
                     self.send_json(400, {"error": "ID halaman tidak valid"})
                     return
+                self.request.settimeout(None)
                 data, mime, dl_name = build_export_payload(
                     sid, fmt, quality, base_name, single_pid=single_pid, autoclear=autoclear
                 )
@@ -589,6 +697,7 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/quick-scan":
                 body = self.read_json_body()
+                self.request.settimeout(None)
                 data, mime, dl_name = run_quick_scan(body)
                 self.send_bytes(200, data, mime, filename=dl_name, cache_control="no-store")
                 return
@@ -597,6 +706,7 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             if m:
                 sid = m.group(1)
                 body = self.read_json_body()
+                self.request.settimeout(None)
                 entry = run_scan_to_session(sid, body)
                 with META_LOCK:
                     pages = load_meta(sid)
@@ -713,7 +823,7 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
 def main() -> None:
     ensure_dirs()
     server = ReusableThreadingHTTPServer((HOST, PORT), ScanRequestHandler)
-    threading.Thread(target=discover_device, kwargs={"force_refresh": True}, daemon=True).start()
+    threading.Thread(target=discover_device, kwargs={"force_refresh": False}, daemon=True).start()
     print(f"ScanServer listening on http://{HOST}:{PORT}", flush=True)
     try:
         server.serve_forever()

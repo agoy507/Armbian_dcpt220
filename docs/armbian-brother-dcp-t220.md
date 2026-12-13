@@ -148,17 +148,20 @@ Berkas statis dibaca ulang tiap request, jadi tidak perlu restart service.
 | Scan 600 DPI gagal | Lihat batas timeout di bagian 8. |
 | IPPS ditolak | Sertifikat self-signed, klien harus mengizinkannya. Pastikan `/etc/cups/ssl/armbian.crt` ada dan `systemctl restart cups`. |
 
-## 8. Batasan dan bug yang sudah diketahui
+## 8. Batasan dan perbaikan terbaru
 
-Hasil audit kode dan pengujian di server. Belum ada yang diperbaiki.
+Perbaikan yang sudah diterapkan di kode `scanserver`:
+- **Download multi-halaman & "Unduh Halaman Ini"** kini memakai `fetch` (tidak lagi `window.location.href`), sehingga bila terjadi error pesan tampil di alert tanpa menutup UI dan daftar halaman tidak ikut terhapus sebelum unduhan berhasil.
+- **Timeout scan dinaikkan menjadi 180 detik** (sebelumnya 90 detik) agar scan 600 DPI A4 berwarna punya margin aman.
+- **Ekspor tidak lagi menahan `META_LOCK`:** file halaman di-snapshot lewat hardlink/salinan sementara lalu `META_LOCK` dilepas selama encoding Pillow, dan `autoclear` hanya menghapus halaman yang diekspor.
+- **Deteksi online/offline otomatis:** `discover_device()` mengecek socket loopback `ipp-usb` (`127.0.0.1:60000`) dan TTL cache 15 detik, ditambah polling UI tiap 15 detik saat tab aktif, sehingga status langsung berubah `Offline` saat printer mati tanpa perlu klik Cek Ulang.
+- **Hemat RAM & ukuran file:** mode `BW` disimpan sebagai PNG 1-bit (`mode="1"`), ekspor PDF memakai mode `"L"` untuk grayscale/BW (menghindari konversi paksa ke RGB sekaligus menghindari bug PDF mode `"1"` tak terkompresi di Pillow 7.0.0), halaman campuran DPI dinormalisasi ke DPI halaman pertama, dan koneksi HTTP memakai `Connection: close` + socket timeout 30 detik.
+- **Pembersihan sesi yatim berkala:** `prune_old_sessions()` dipicu periodik (tiap 10 menit di `/api/status` dan di `/api/quick-scan`).
 
-1. **Download multi-halaman dan "Unduh Halaman Ini"** memakai navigasi langsung (`window.location.href`). Bila server membalas error, browser berpindah ke halaman JSON dan UI hilang. Daftar halaman juga tetap dikosongkan di layar setelah 600 ms bila opsi kosongkan otomatis aktif, walau unduhan gagal. Alur preview satu halaman tidak terkena karena memakai `fetch`.
-2. **Timeout scan 90 detik.** Satu scan 600 DPI A4 berwarna memakan 61 detik pada pengujian, jadi marginnya tipis.
-3. **Ekspor menahan kunci metadata.** Selama ekspor berjalan, permintaan lain ke sesi menunggu. Ekspor WebP tiga halaman (satu di antaranya 600 DPI) memakan 25,7 detik pada pengujian.
-4. **Memori saat halaman banyak.** Saat ekspor, semua halaman dimuat sekaligus. Pada pengujian tiga halaman (termasuk satu 600 DPI) memori proses naik sampai 365 MB. Untuk puluhan halaman 600 DPI belum diuji dan kemungkinan menghabiskan RAM (sekitar 1,1 GB tersedia).
-5. **Sesi preview yang ditinggalkan** (tab ditutup tanpa Buang) tetap di `/tmp` sampai dibersihkan otomatis.
-6. **Tanpa autentikasi** di port 8080. Siapa pun di LAN atau Tailscale dapat memakai scanner. Hasil scan orang lain tidak bisa dilihat karena ID sesi acak dan hanya disimpan di browser masing-masing.
-7. **Printer harus dinyalakan manual.** USB tidak bisa menyalakan printer yang mati. Auto Power Off diatur di sisi printer, bukan dari Armbian. Menyalakan otomatis lewat smart plug hanya mungkin jika printer menyala sendiri saat listrik masuk (belum dicek).
+Batasan yang masih berlaku:
+1. **Memori saat puluhan halaman 600 DPI:** Pillow tetap memuat halaman yang digabung ke PDF/TIFF ke memori sekaligus; pada perangkat dengan RAM ~1,1 GB, untuk puluhan halaman berwarna 600 DPI sebaiknya tetap gunakan 200–300 DPI.
+2. **Tanpa autentikasi** di port 8080 (berjalan sebagai `root`). Jalankan hanya di jaringan tepercaya (LAN atau Tailscale).
+3. **Printer harus dinyalakan manual.** USB tidak bisa menyalakan printer yang mati. Auto Power Off diatur di sisi printer, bukan dari Armbian. Menyalakan otomatis lewat smart plug hanya mungkin jika printer menyala sendiri saat listrik masuk (belum dicek).
 
 ## 9. Status verifikasi
 

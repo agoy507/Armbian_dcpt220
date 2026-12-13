@@ -299,9 +299,9 @@
   </div>
 </div>
 
-<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+<div class="lightbox" id="lightbox">
   <img id="lightboxImg" src="" alt="Preview Scan">
-  <button class="btn" type="button" onclick="closeLightbox()">Tutup Preview</button>
+  <button class="btn" id="closeLightboxBtn" type="button">Tutup Preview</button>
 </div>
 
 <script>
@@ -489,36 +489,61 @@
         pages = res.pages;
         renderPages();
       } else if (act === 'dl') {
-        triggerDownload(pid, false);
+        await triggerDownload(pid, false, btn);
       }
     } catch (err) {
       showAlert(err.message);
     }
   });
 
-  window.closeLightbox = function() {
+  function closeLightbox() {
     $('lightbox').classList.remove('open');
     $('lightboxImg').src = '';
-  };
+  }
+  $('lightbox').addEventListener('click', e => {
+    if (e.target === $('lightbox')) closeLightbox();
+  });
+  $('closeLightboxBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    closeLightbox();
+  });
 
-  function triggerDownload(singlePid, autoclear) {
-    const fmt = formatSelect.value;
-    const q = $('qualityInput').value;
-    const name = encodeURIComponent(($('filenameInput').value || 'scan').trim());
-    let url = `/api/session/${sid}/export?format=${encodeURIComponent(fmt)}&quality=${encodeURIComponent(q)}&filename=${name}`;
-    if (singlePid) url += `&page=${encodeURIComponent(singlePid)}`;
-    if (!singlePid && autoclear) url += '&autoclear=1';
-    window.location.href = url;
-    if (!singlePid && autoclear) {
-      setTimeout(() => {
+  async function triggerDownload(singlePid, autoclear, triggerBtn) {
+    const btn = triggerBtn || exportBtn;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Menyiapkan file...';
+    try {
+      hideAlert();
+      const fmt = formatSelect.value;
+      const q = $('qualityInput').value;
+      const name = encodeURIComponent(($('filenameInput').value || defaultFileName()).trim());
+      let url = `/api/session/${sid}/export?format=${encodeURIComponent(fmt)}&quality=${encodeURIComponent(q)}&filename=${name}`;
+      if (singlePid) url += `&page=${encodeURIComponent(singlePid)}`;
+      if (!singlePid && autoclear) url += '&autoclear=1';
+
+      const res = await fetch(url);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const fname = res.headers.get('X-Download-Filename') || `scan.${fmt === 'jpeg' ? 'jpg' : fmt}`;
+      const blob = await res.blob();
+      showReadyDownload(blob, fname);
+      if (!singlePid && autoclear) {
         pages = [];
         renderPages();
-      }, 600);
+      }
+    } catch (err) {
+      showAlert(err.message);
+    } finally {
+      btn.textContent = origText;
+      updateExportUI();
     }
   }
 
   exportBtn.addEventListener('click', () => {
-    triggerDownload(null, $('autoclearCheck').checked);
+    triggerDownload(null, $('autoclearCheck').checked, exportBtn);
   });
 
   clearAllBtn.addEventListener('click', async () => {
@@ -676,6 +701,12 @@
   });
 
   $('refreshBtn').addEventListener('click', () => loadStatus(true));
+
+  setInterval(() => {
+    if (!isScanning && document.visibilityState === 'visible') {
+      loadStatus(false);
+    }
+  }, 15000);
 
   (async function init() {
     await loadStatus(false);

@@ -1,7 +1,7 @@
 [Unit]
 Description=Brother DCP-T220 Multi-Page Scan WebUI
-After=network-online.target ipp-usb.service avahi-daemon.service
-Wants=ipp-usb.service
+After=network-online.target ipp-usb.socket avahi-daemon.service
+Wants=ipp-usb.socket
 
 [Service]
 Type=simple
