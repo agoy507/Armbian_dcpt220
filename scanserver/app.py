@@ -97,11 +97,35 @@ def get_tmp_free_mb() -> int:
         return 0
 
 
+def _run_scanimage_list() -> Optional[str]:
+    proc = subprocess.run(
+        ["scanimage", "-L"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=15,
+    )
+    airscan_dev = None
+    first_dev = None
+    for line in proc.stdout.splitlines():
+        m = DEVICE_LINE_RE.match(line.strip())
+        if not m:
+            continue
+        dev = m.group(1)
+        if first_dev is None:
+            first_dev = dev
+        if dev.startswith("airscan:"):
+            airscan_dev = dev
+            break
+    return airscan_dev or first_dev
+
+
 def discover_device(force_refresh: bool = False) -> Optional[str]:
     global _cached_device, _cached_device_ts
     acquired = DEVICE_LOCK.acquire(blocking=force_refresh)
     if not acquired:
         return _cached_device
+    handed_off = False
     try:
         now = time.monotonic()
         usb_alive = ipp_usb_loopback_alive()
@@ -113,39 +137,39 @@ def discover_device(force_refresh: bool = False) -> Optional[str]:
         if not force_refresh and not usb_alive and not _cached_device:
             _cached_device_ts = now
             return None
-        cache_fresh = (now - _cached_device_ts) < DEVICE_CACHE_TTL_SEC
-        if not force_refresh and cache_fresh and _cached_device:
+        if not force_refresh and _cached_device:
+            if _cached_device.startswith("airscan:") and usb_alive:
+                _cached_device_ts = now
+                return _cached_device
+            if (now - _cached_device_ts) < DEVICE_CACHE_TTL_SEC:
+                return _cached_device
+        if not force_refresh:
+            def _bg_probe() -> None:
+                global _cached_device, _cached_device_ts
+                try:
+                    _cached_device = _run_scanimage_list()
+                    _cached_device_ts = time.monotonic()
+                except Exception:
+                    _cached_device = None
+                    _cached_device_ts = time.monotonic()
+                finally:
+                    DEVICE_LOCK.release()
+
+            t = threading.Thread(target=_bg_probe, daemon=True)
+            t.start()
+            handed_off = True
             return _cached_device
         try:
-            proc = subprocess.run(
-                ["scanimage", "-L"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=15,
-            )
-            airscan_dev = None
-            first_dev = None
-            for line in proc.stdout.splitlines():
-                m = DEVICE_LINE_RE.match(line.strip())
-                if not m:
-                    continue
-                dev = m.group(1)
-                if first_dev is None:
-                    first_dev = dev
-                if dev.startswith("airscan:"):
-                    airscan_dev = dev
-                    break
-            _cached_device = airscan_dev or first_dev
+            _cached_device = _run_scanimage_list()
             _cached_device_ts = time.monotonic()
             return _cached_device
         except Exception:
-            if force_refresh or not cache_fresh:
-                _cached_device = None
-                _cached_device_ts = time.monotonic()
+            _cached_device = None
+            _cached_device_ts = time.monotonic()
             return _cached_device
     finally:
-        DEVICE_LOCK.release()
+        if not handed_off:
+            DEVICE_LOCK.release()
 
 
 def session_dir(sid: str) -> str:
