@@ -1,0 +1,15 @@
+[Unit]
+Description=Brother DCP-T220 Multi-Page Scan WebUI
+After=network-online.target ipp-usb.service avahi-daemon.service
+Wants=ipp-usb.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/scanserver
+ExecStart=/usr/bin/python3 /opt/scanserver/app.py
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

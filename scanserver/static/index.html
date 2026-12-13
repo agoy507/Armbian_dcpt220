@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Brother DCP-T220 — Web Scanner</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --card-2: #263348;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+    padding: 14px 14px calc(24px + env(safe-area-inset-bottom));
+  }
+  .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .title-block h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+  .title-block .sub { font-size: 0.82rem; color: var(--muted); margin-top: 2px; word-break: break-all; }
+  .status-row { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 11px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+    background: rgba(148, 163, 184, 0.15); color: var(--muted);
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.online { background: rgba(16, 185, 129, 0.15); color: var(--green); }
+  .pill.busy { background: rgba(245, 158, 11, 0.18); color: var(--amber); }
+  .pill.offline { background: rgba(239, 68, 68, 0.18); color: var(--red); }
+
+  button, select, input { font: inherit; color: inherit; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--card-2); cursor: pointer; font-weight: 600; transition: background 0.15s, opacity 0.15s;
+    -webkit-tap-highlight-color: transparent; text-decoration: none;
+  }
+  .btn:hover:not(:disabled) { background: #31415a; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-success { background: var(--green); border-color: var(--green); color: #042f2e; }
+  .btn-success:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+  .btn-sm { min-height: 36px; padding: 6px 10px; font-size: 0.82rem; border-radius: 8px; }
+  .btn-full { width: 100%; }
+
+  .grid-form {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  }
+  .grid-2 {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px;
+  }
+  @media (max-width: 680px) {
+    .grid-form, .grid-2 { grid-template-columns: 1fr; }
+  }
+
+  label.field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+  select, input[type="text"] {
+    min-height: 44px; padding: 8px 12px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 100%;
+  }
+  details.adv { margin-top: 12px; }
+  details.adv summary { cursor: pointer; color: var(--muted); font-size: 0.86rem; font-weight: 600; user-select: none; }
+  .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  @media (max-width: 600px) { .sliders { grid-template-columns: 1fr; } }
+  .slider-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 0.84rem; margin-bottom: 6px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+  .scan-actions { margin-top: 14px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 10px; }
+  @media (max-width: 600px) { .scan-actions { grid-template-columns: 1fr; } }
+  .spinner {
+    width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35);
+    border-top-color: currentColor; border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .alert {
+    display: none; padding: 12px 14px; border-radius: 10px; font-size: 0.9rem; font-weight: 500;
+    background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca;
+  }
+  .alert.show { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .notice {
+    display: none; padding: 12px 14px; border-radius: 10px; font-size: 0.9rem; font-weight: 500;
+    background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45); color: #a7f3d0;
+  }
+  .notice.show { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .notice a { color: #6ee7b7; font-weight: 700; text-decoration: underline; }
+
+  .section-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;
+  }
+  .section-head h2 { margin: 0; font-size: 1rem; }
+  .pages-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px;
+  }
+  .empty-state {
+    text-align: center; padding: 24px 12px; color: var(--muted);
+    border: 1.5px dashed var(--border); border-radius: 12px; font-size: 0.9rem;
+  }
+  .page-card {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .thumb-wrap {
+    position: relative; background: #0b1120; aspect-ratio: 3 / 4;
+    display: flex; align-items: center; justify-content: center; cursor: zoom-in; overflow: hidden;
+  }
+  .thumb-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .page-num {
+    position: absolute; top: 8px; left: 8px; background: rgba(15, 23, 42, 0.86);
+    border: 1px solid var(--border); padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+  }
+  .page-info { padding: 8px 10px; font-size: 0.78rem; color: var(--muted); display: flex; justify-content: space-between; }
+  .page-actions {
+    padding: 0 8px 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  }
+  .page-actions .dl-one { grid-column: span 4; }
+
+  .hint { margin-top: 10px; font-size: 0.83rem; color: var(--muted); }
+  .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.88rem; color: var(--text); cursor: pointer; }
+  .check-row input { width: 18px; height: 18px; accent-color: var(--green); }
+
+  .preview-card { display: none; border-color: var(--green); }
+  .preview-box {
+    background: #0b1120; border: 1px solid var(--border); border-radius: 12px;
+    display: flex; align-items: center; justify-content: center; padding: 8px; min-height: 200px;
+  }
+  .preview-box img { max-width: 100%; max-height: 70vh; object-fit: contain; border-radius: 6px; }
+  .preview-meta { margin: 8px 0 12px; font-size: 0.84rem; color: var(--muted); }
+  .preview-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .preview-actions .pv-dl { grid-column: span 4; }
+  @media (max-width: 600px) { .preview-actions { grid-template-columns: repeat(2, 1fr); } .preview-actions .pv-dl { grid-column: span 2; } }
+  .lightbox {
+    display: none; position: fixed; inset: 0; z-index: 50;
+    background: rgba(2, 6, 23, 0.92); padding: 16px;
+    flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 100%; max-height: 82vh; object-fit: contain; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card header">
+    <div class="title-block">
+      <h1>Brother DCP-T220 — Web Scanner</h1>
+      <div class="sub" id="deviceLabel">Memeriksa perangkat...</div>
+    </div>
+    <div class="status-row">
+      <span class="pill" id="statusPill"><span class="dot"></span><span id="statusText">Cek...</span></span>
+      <button class="btn btn-sm" id="refreshBtn" type="button">Cek Ulang</button>
+    </div>
+  </div>
+
+  <div class="alert" id="alertBox">
+    <span id="alertText"></span>
+    <button class="btn btn-sm" type="button" onclick="hideAlert()">Tutup</button>
+  </div>
+
+  <div class="notice" id="readyBox">
+    <span id="readyText"></span>
+    <a id="readyLink" href="#" download>Klik di sini untuk download ulang</a>
+  </div>
+
+  <div class="card">
+    <div class="grid-form">
+      <label class="field">
+        Resolusi (DPI)
+        <select id="dpiSelect">
+          <option value="100">100 DPI (Cepat / Draft)</option>
+          <option value="200" selected>200 DPI (Standar Dokumen)</option>
+          <option value="300">300 DPI (Tajam / Cetak)</option>
+          <option value="600">600 DPI (Foto / Detail Tinggi)</option>
+        </select>
+      </label>
+      <label class="field">
+        Mode Warna
+        <select id="modeSelect">
+          <option value="Color" selected>Warna (Color)</option>
+          <option value="Gray">Abu-abu (Grayscale)</option>
+          <option value="BW">Hitam-Putih (Dokumen Tajam)</option>
+        </select>
+      </label>
+      <label class="field">
+        Ukuran Kertas
+        <select id="paperSelect">
+          <option value="a4" selected>A4 (210 × 297 mm)</option>
+          <option value="letter">Letter (216 × 279 mm)</option>
+          <option value="a5">A5 (148 × 210 mm)</option>
+          <option value="ktp">KTP / Kartu ID (95 × 65 mm)</option>
+          <option value="full">Full Area Flatbed</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="grid-2">
+      <label class="field">
+        Nama File Output
+        <input type="text" id="filenameInput" placeholder="scan_dokumen">
+      </label>
+      <label class="field">
+        Format Output
+        <select id="formatSelect">
+          <option value="pdf" selected>PDF (Langsung file .pdf)</option>
+          <option value="tiff">TIFF (Multi-halaman dalam 1 file)</option>
+          <option value="jpeg">JPEG (.jpg / .zip jika banyak)</option>
+          <option value="png">PNG (Lossless tanpa kompresi pecah)</option>
+          <option value="webp">WebP (Modern & ringan)</option>
+          <option value="bmp">BMP (Bitmap mentah)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="slider-box" id="qualityBox" style="display:none; margin-top:12px;">
+      <div class="slider-head"><span>Kualitas Kompresi (JPEG / WebP)</span><strong id="qualityVal">85%</strong></div>
+      <input type="range" id="qualityInput" min="50" max="98" value="85">
+    </div>
+
+    <details class="adv">
+      <summary>Pengaturan Lanjutan (Brightness & Contrast)</summary>
+      <div class="sliders">
+        <div class="slider-box">
+          <div class="slider-head"><span>Brightness</span><strong id="brightVal">0</strong></div>
+          <input type="range" id="brightInput" min="-100" max="100" value="0">
+        </div>
+        <div class="slider-box">
+          <div class="slider-head"><span>Contrast</span><strong id="contrastVal">0</strong></div>
+          <input type="range" id="contrastInput" min="-100" max="100" value="0">
+        </div>
+      </div>
+    </details>
+
+    <div class="scan-actions">
+      <button class="btn btn-success btn-full" id="quickScanBtn" type="button">
+        Scan &amp; Preview
+      </button>
+      <button class="btn btn-primary btn-full" id="addPageBtn" type="button">
+        + Tambah ke Multi-Halaman
+      </button>
+    </div>
+    <div class="hint" id="modeHint">
+      <strong>Scan &amp; Preview</strong> memindai 1 halaman dan menampilkannya dulu. Kalau sudah sesuai, tekan <strong>Download</strong> secara manual (format bisa diganti sebelum download). Gunakan <strong>+ Tambah ke Multi-Halaman</strong> untuk menggabung beberapa halaman menjadi 1 PDF/TIFF/ZIP.
+    </div>
+  </div>
+
+  <div class="card preview-card" id="previewCard">
+    <div class="section-head"><h2>Preview Hasil Scan</h2></div>
+    <div class="preview-box"><img id="previewImg" src="" alt="Preview hasil scan"></div>
+    <div class="preview-meta" id="previewMeta"></div>
+    <div class="preview-actions">
+      <button class="btn btn-success pv-dl" id="pvDownload" type="button">Download</button>
+      <button class="btn" id="pvCcw" type="button" title="Putar kiri">&#8634; Putar</button>
+      <button class="btn" id="pvCw" type="button" title="Putar kanan">&#8635; Putar</button>
+      <button class="btn" id="pvRescan" type="button">Scan Ulang</button>
+      <button class="btn btn-danger" id="pvDiscard" type="button">Buang</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-head">
+      <h2>Daftar Multi-Halaman (<span id="pageCount">0</span>)</h2>
+      <button class="btn btn-sm btn-danger" id="clearAllBtn" type="button" disabled>Kosongkan Semua</button>
+    </div>
+    <div id="pagesContainer"></div>
+
+    <label class="check-row">
+      <input type="checkbox" id="autoclearCheck" checked>
+      <span>Kosongkan daftar halaman otomatis setelah Download Semua Halaman</span>
+    </label>
+    <div class="hint" id="exportHint"></div>
+    <div style="margin-top:12px;">
+      <button class="btn btn-success btn-full" id="exportBtn" type="button" disabled>Download Semua Halaman</button>
+    </div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+  <img id="lightboxImg" src="" alt="Preview Scan">
+  <button class="btn" type="button" onclick="closeLightbox()">Tutup Preview</button>
+</div>
+
+<script>
+(function() {
+  function genId() {
+    if (window.crypto && crypto.getRandomValues) {
+      const a = new Uint8Array(8);
+      crypto.getRandomValues(a);
+      return Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+    }
+    return (Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2)).slice(0, 16);
+  }
+
+  let sid = localStorage.getItem('scan_sid');
+  if (!sid || !/^[a-f0-9]{8,64}$/.test(sid)) {
+    sid = genId();
+    localStorage.setItem('scan_sid', sid);
+  }
+
+  let pages = [];
+  let isScanning = false;
+  let lastBlobUrl = null;
+
+  const $ = id => document.getElementById(id);
+  const statusPill = $('statusPill');
+  const statusText = $('statusText');
+  const deviceLabel = $('deviceLabel');
+  const quickScanBtn = $('quickScanBtn');
+  const addPageBtn = $('addPageBtn');
+  const exportBtn = $('exportBtn');
+  const clearAllBtn = $('clearAllBtn');
+  const formatSelect = $('formatSelect');
+  const qualityBox = $('qualityBox');
+  const exportHint = $('exportHint');
+
+  function defaultFileName() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `scan_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  }
+  $('filenameInput').value = defaultFileName();
+
+  function showAlert(msg) {
+    $('alertText').textContent = msg;
+    $('alertBox').classList.add('show');
+  }
+  window.hideAlert = function() { $('alertBox').classList.remove('show'); };
+
+  function showReadyDownload(blob, filename) {
+    if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+    lastBlobUrl = URL.createObjectURL(blob);
+    const link = $('readyLink');
+    link.href = lastBlobUrl;
+    link.download = filename;
+    $('readyText').textContent = `File siap (${formatBytes(blob.size)}): ${filename}`;
+    $('readyBox').classList.add('show');
+    link.click();
+  }
+
+  $('brightInput').addEventListener('input', e => $('brightVal').textContent = e.target.value);
+  $('contrastInput').addEventListener('input', e => $('contrastVal').textContent = e.target.value);
+  $('qualityInput').addEventListener('input', e => $('qualityVal').textContent = e.target.value + '%');
+
+  function updateExportUI() {
+    const fmt = formatSelect.value;
+    qualityBox.style.display = (fmt === 'jpeg' || fmt === 'webp') ? 'block' : 'none';
+    const n = pages.length;
+    if (n === 0) {
+      exportHint.textContent = 'Belum ada halaman di antrean multi-halaman.';
+    } else if (fmt === 'pdf' || fmt === 'tiff') {
+      exportHint.textContent = `${n} halaman akan digabung menjadi 1 file .${fmt} lalu langsung diunduh.`;
+    } else if (n === 1) {
+      exportHint.textContent = `1 halaman akan langsung diunduh sebagai file .${fmt === 'jpeg' ? 'jpg' : fmt}.`;
+    } else {
+      exportHint.textContent = `${n} halaman akan dikemas otomatis menjadi 1 file .zip berisi gambar .${fmt === 'jpeg' ? 'jpg' : fmt}.`;
+    }
+    quickScanBtn.disabled = isScanning;
+    addPageBtn.disabled = isScanning;
+    exportBtn.disabled = n === 0 || isScanning;
+    clearAllBtn.disabled = n === 0 || isScanning;
+  }
+  formatSelect.addEventListener('change', updateExportUI);
+
+  async function api(url, opts) {
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  async function loadStatus(refresh = false) {
+    try {
+      const st = await api('/api/status' + (refresh ? '?refresh=1' : ''));
+      statusPill.className = 'pill ' + (isScanning || st.busy ? 'busy' : (st.online ? 'online' : 'offline'));
+      statusText.textContent = isScanning || st.busy ? 'Sedang Scan' : (st.online ? 'Siap' : 'Offline');
+      deviceLabel.textContent = st.device ? `${st.device} • sisa tmp ${st.tmp_free_mb} MB` : 'Scanner belum terdeteksi';
+    } catch (e) {
+      statusPill.className = 'pill offline';
+      statusText.textContent = 'Error';
+      deviceLabel.textContent = e.message;
+    }
+  }
+
+  function formatBytes(b) {
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(0) + ' KB';
+    return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function renderPages() {
+    $('pageCount').textContent = String(pages.length);
+    const box = $('pagesContainer');
+    if (pages.length === 0) {
+      box.innerHTML = '<div class="empty-state">Antrean multi-halaman kosong. Klik <strong>+ Tambah ke Multi-Halaman</strong> jika ingin menggabungkan beberapa halaman.</div>';
+      updateExportUI();
+      return;
+    }
+    const grid = document.createElement('div');
+    grid.className = 'pages-grid';
+    pages.forEach((p, idx) => {
+      const card = document.createElement('div');
+      card.className = 'page-card';
+      const ts = Date.now();
+      card.innerHTML = `
+        <div class="thumb-wrap" data-pid="${p.id}">
+          <span class="page-num">#${idx + 1}</span>
+          <img src="/api/session/${sid}/page/${p.id}/thumb?v=${p.width}x${p.height}_${ts}" alt="Halaman ${idx + 1}" loading="lazy">
+        </div>
+        <div class="page-info">
+          <span>${p.width}×${p.height} px • ${p.dpi} DPI</span>
+          <span>${p.mode} • ${formatBytes(p.size_bytes)}</span>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-sm" type="button" title="Putar Kiri" data-act="ccw" data-pid="${p.id}">↺</button>
+          <button class="btn btn-sm" type="button" title="Putar Kanan" data-act="cw" data-pid="${p.id}">↻</button>
+          <button class="btn btn-sm" type="button" title="Geser Kiri" data-act="left" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}>←</button>
+          <button class="btn btn-sm" type="button" title="Geser Kanan" data-act="right" data-idx="${idx}" ${idx === pages.length - 1 ? 'disabled' : ''}>→</button>
+          <button class="btn btn-sm dl-one" type="button" data-act="dl" data-pid="${p.id}">Unduh Halaman Ini</button>
+          <button class="btn btn-sm btn-danger dl-one" type="button" data-act="del" data-pid="${p.id}">Hapus Halaman</button>
+        </div>
+      `;
+      grid.appendChild(card);
+    });
+    box.innerHTML = '';
+    box.appendChild(grid);
+    updateExportUI();
+  }
+
+  $('pagesContainer').addEventListener('click', async e => {
+    const thumb = e.target.closest('.thumb-wrap');
+    if (thumb) {
+      const pid = thumb.dataset.pid;
+      $('lightboxImg').src = `/api/session/${sid}/page/${pid}/preview?t=${Date.now()}`;
+      $('lightbox').classList.add('open');
+      return;
+    }
+    const btn = e.target.closest('button[data-act]');
+    if (!btn || isScanning) return;
+    const act = btn.dataset.act;
+    const pid = btn.dataset.pid;
+    try {
+      hideAlert();
+      if (act === 'cw' || act === 'ccw') {
+        const res = await api(`/api/session/${sid}/page/${pid}/rotate`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({direction: act})
+        });
+        pages = res.pages;
+        renderPages();
+      } else if (act === 'left' || act === 'right') {
+        const i = Number(btn.dataset.idx);
+        const j = act === 'left' ? i - 1 : i + 1;
+        const order = pages.map(x => x.id);
+        [order[i], order[j]] = [order[j], order[i]];
+        const res = await api(`/api/session/${sid}/reorder`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({order})
+        });
+        pages = res.pages;
+        renderPages();
+      } else if (act === 'del') {
+        const res = await api(`/api/session/${sid}/page/${pid}`, {method: 'DELETE'});
+        pages = res.pages;
+        renderPages();
+      } else if (act === 'dl') {
+        triggerDownload(pid, false);
+      }
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  window.closeLightbox = function() {
+    $('lightbox').classList.remove('open');
+    $('lightboxImg').src = '';
+  };
+
+  function triggerDownload(singlePid, autoclear) {
+    const fmt = formatSelect.value;
+    const q = $('qualityInput').value;
+    const name = encodeURIComponent(($('filenameInput').value || 'scan').trim());
+    let url = `/api/session/${sid}/export?format=${encodeURIComponent(fmt)}&quality=${encodeURIComponent(q)}&filename=${name}`;
+    if (singlePid) url += `&page=${encodeURIComponent(singlePid)}`;
+    if (!singlePid && autoclear) url += '&autoclear=1';
+    window.location.href = url;
+    if (!singlePid && autoclear) {
+      setTimeout(() => {
+        pages = [];
+        renderPages();
+      }, 600);
+    }
+  }
+
+  exportBtn.addEventListener('click', () => {
+    triggerDownload(null, $('autoclearCheck').checked);
+  });
+
+  clearAllBtn.addEventListener('click', async () => {
+    if (!confirm('Hapus semua halaman di sesi ini?')) return;
+    try {
+      await api(`/api/session/${sid}`, {method: 'DELETE'});
+      pages = [];
+      renderPages();
+    } catch (err) {
+      showAlert(err.message);
+    }
+  });
+
+  function currentScanPayload() {
+    return {
+      dpi: Number($('dpiSelect').value),
+      mode: $('modeSelect').value,
+      paper: $('paperSelect').value,
+      brightness: Number($('brightInput').value),
+      contrast: Number($('contrastInput').value),
+      format: formatSelect.value,
+      quality: Number($('qualityInput').value),
+      filename: ($('filenameInput').value || defaultFileName()).trim()
+    };
+  }
+
+  function startBusy(activeBtn) {
+    isScanning = true;
+    hideAlert();
+    updateExportUI();
+    statusPill.className = 'pill busy';
+    statusText.textContent = 'Sedang Scan';
+    let sec = 0;
+    activeBtn.innerHTML = '<span class="spinner"></span> Sedang memindai... (0 dtk)';
+    return setInterval(() => {
+      sec += 1;
+      activeBtn.innerHTML = `<span class="spinner"></span> Sedang memindai... (${sec} dtk)`;
+    }, 1000);
+  }
+
+  let pvSid = null;
+  let pvPid = null;
+
+  function hidePreview() {
+    $('previewCard').style.display = 'none';
+    $('previewImg').src = '';
+  }
+
+  async function discardPreview() {
+    const s = pvSid;
+    pvSid = null;
+    pvPid = null;
+    hidePreview();
+    if (s) {
+      try { await fetch(`/api/session/${s}`, {method: 'DELETE'}); } catch (e) {}
+    }
+  }
+
+  function showPreview(page, scroll) {
+    pvPid = page.id;
+    $('previewImg').src = `/api/session/${pvSid}/page/${page.id}/preview?t=${Date.now()}`;
+    $('previewMeta').textContent = `${page.width}×${page.height} px • ${page.dpi} DPI • ${page.mode} • ${formatBytes(page.size_bytes)}`;
+    $('previewCard').style.display = 'block';
+    if (scroll) $('previewCard').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  }
+
+  quickScanBtn.addEventListener('click', async () => {
+    if (isScanning) return;
+    const timer = startBusy(quickScanBtn);
+    try {
+      await discardPreview();
+      pvSid = genId();
+      const res = await api(`/api/session/${pvSid}/scan`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(currentScanPayload())
+      });
+      showPreview(res.page, true);
+    } catch (err) {
+      await discardPreview();
+      showAlert(err.message);
+    } finally {
+      clearInterval(timer);
+      isScanning = false;
+      quickScanBtn.textContent = 'Scan & Preview';
+      updateExportUI();
+      loadStatus(false);
+    }
+  });
+
+  async function rotatePreview(direction) {
+    if (!pvSid || !pvPid || isScanning) return;
+    try {
+      hideAlert();
+      const res = await api(`/api/session/${pvSid}/page/${pvPid}/rotate`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({direction})
+      });
+      showPreview(res.page, false);
+    } catch (err) {
+      showAlert(err.message);
+    }
+  }
+  $('pvCcw').addEventListener('click', () => rotatePreview('ccw'));
+  $('pvCw').addEventListener('click', () => rotatePreview('cw'));
+  $('pvRescan').addEventListener('click', () => { if (!isScanning) quickScanBtn.click(); });
+  $('pvDiscard').addEventListener('click', () => { if (!isScanning) discardPreview(); });
+
+  $('pvDownload').addEventListener('click', async () => {
+    if (!pvSid || !pvPid || isScanning) return;
+    const btn = $('pvDownload');
+    btn.disabled = true;
+    try {
+      hideAlert();
+      const fmt = formatSelect.value;
+      const q = $('qualityInput').value;
+      const name = encodeURIComponent(($('filenameInput').value || defaultFileName()).trim());
+      const res = await fetch(`/api/session/${pvSid}/export?format=${encodeURIComponent(fmt)}&quality=${encodeURIComponent(q)}&filename=${name}&page=${encodeURIComponent(pvPid)}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const fname = res.headers.get('X-Download-Filename') || `scan.${fmt}`;
+      const blob = await res.blob();
+      showReadyDownload(blob, fname);
+      await discardPreview();
+    } catch (err) {
+      showAlert(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  addPageBtn.addEventListener('click', async () => {
+    if (isScanning) return;
+    const timer = startBusy(addPageBtn);
+    try {
+      const res = await api(`/api/session/${sid}/scan`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(currentScanPayload())
+      });
+      pages = res.pages;
+      renderPages();
+    } catch (err) {
+      showAlert(err.message);
+    } finally {
+      clearInterval(timer);
+      isScanning = false;
+      addPageBtn.textContent = '+ Tambah ke Multi-Halaman';
+      updateExportUI();
+      loadStatus(false);
+    }
+  });
+
+  $('refreshBtn').addEventListener('click', () => loadStatus(true));
+
+  (async function init() {
+    await loadStatus(false);
+    try {
+      const res = await api(`/api/session/${sid}/pages`);
+      pages = res.pages || [];
+    } catch (e) {
+      pages = [];
+    }
+    renderPages();
+  })();
+})();
+</script>
+</body>
+</html>
